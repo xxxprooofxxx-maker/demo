@@ -1,0 +1,190 @@
+{
+  "name": "WhatsApp Outreach Pro",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "start_manual",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": { "value": "YOUR_SPREADSHEET_ID", "mode": "id" },
+        "sheetName": { "value": "Leads", "mode": "name" },
+        "returnAll": true,
+        "options": {}
+      },
+      "id": "get_leads",
+      "name": "Get Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [420, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "return items.map(item => {\n  item.json.clean_email = item.json.email.trim().toLowerCase();\n  return item;\n});"
+      },
+      "id": "clean_data",
+      "name": "Clean & Normalize Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": { "value": "YOUR_SPREADSHEET_ID", "mode": "id" },
+        "sheetName": { "value": "Sent Log", "mode": "name" },
+        "returnAll": true
+      },
+      "id": "get_sent_log",
+      "name": "Get Sent Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [640, 450],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const sentEmails = $node[\"Get Sent Log\"].json.map(l => l.email.toLowerCase());\nreturn items.filter(item => !sentEmails.includes(item.json.clean_email));"
+      },
+      "id": "deduplicate",
+      "name": "Deduplicate Leads",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [860, 350]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "complete",
+        "model": "gpt-4o-mini",
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "=Write a short, friendly outreach email to {{ $json.business_name }} ({{ $json.city }}, website: {{ $json.website }}). Offer a free demo of an automated WhatsApp booking assistant. Keep it polite, natural, under 130 words. First line must be: Subject: [your subject here]. Then write the email body. Sign off as Alex from Chatbot Labs."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "generate_email",
+      "name": "Generate Email",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [1080, 350],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "your@email.com",
+        "toEmail": "={{ $json.clean_email }}",
+        "subject": "={{ $json.choices[0].message.content.split('\\n')[0].replace('Subject: ', '').trim() }}",
+        "emailType": "text",
+        "message": "={{ $json.choices[0].message.content.split('\\n').slice(1).join('\\n').trim() }}",
+        "options": {
+          "waitBetweenEmails": 5000
+        }
+      },
+      "id": "send_email",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1300, 350],
+      "credentials": {
+        "smtp": {
+          "id": "SMTP_CREDENTIAL_ID",
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "value": "YOUR_SPREADSHEET_ID", "mode": "id" },
+        "sheetName": { "value": "Sent Log", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "business_name": "={{ $json.business_name }}",
+            "email": "={{ $json.clean_email }}",
+            "website": "={{ $json.website }}",
+            "city": "={{ $json.city }}",
+            "sent_at": "={{ $now.toISO() }}",
+            "status": "sent",
+            "follow_up_pending": true
+          }
+        }
+      },
+      "id": "log_sent",
+      "name": "Log Sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1500, 350],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Placeholder for reply detection\nreturn items;"
+      },
+      "id": "reply_detection",
+      "name": "Reply Detection Placeholder",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1080, 550]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [[{ "node": "Get Leads", "type": "main", "index": 0 }]]
+    },
+    "Get Leads": {
+      "main": [[{ "node": "Clean & Normalize Data", "type": "main", "index": 0 }]]
+    },
+    "Clean & Normalize Data": {
+      "main": [[{ "node": "Get Sent Log", "type": "main", "index": 0 }]]
+    },
+    "Get Sent Log": {
+      "main": [[{ "node": "Deduplicate Leads", "type": "main", "index": 0 }]]
+    },
+    "Deduplicate Leads": {
+      "main": [[{ "node": "Generate Email", "type": "main", "index": 0 }]]
+    },
+    "Generate Email": {
+      "main": [[{ "node": "Send Email", "type": "main", "index": 0 }]]
+    },
+    "Send Email": {
+      "main": [[{ "node": "Log Sent", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "id": "whatsapp-outreach-production-v1",
+  "meta": { "templateCredsSetupCompleted": false },
+  "pinData": {}
+}
